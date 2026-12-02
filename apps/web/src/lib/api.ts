@@ -178,15 +178,16 @@ export const api = {
       "apiKey"
     ),
 
-  health: async () => {
-    const response = await fetch("http://localhost:3000/health");
+ health: async () => {
+  const apiOrigin = API_BASE.replace(/\/api\/v1\/?$/, "");
+  const response = await fetch(`${apiOrigin}/health`);
 
-    if (!response.ok) {
-      throw new Error("Health check failed");
-    }
+  if (!response.ok) {
+    throw new Error("Health check failed");
+  }
 
-    return response.json();
-  },
+  return response.json();
+},
 
   // Source management: JWT authentication is required.
     // API source management
