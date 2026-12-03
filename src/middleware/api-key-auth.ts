@@ -1,3 +1,4 @@
+
 import type { MiddlewareHandler } from "hono";
 import { eq } from "drizzle-orm";
 
@@ -29,6 +30,8 @@ export const apiKeyAuth: MiddlewareHandler = async (c, next) => {
   }
 
   try {
+    const authStartedAt = performance.now();
+
     const keyHash = hashApiKey(apiKey);
 
     const [record] = await db
@@ -45,11 +48,20 @@ export const apiKeyAuth: MiddlewareHandler = async (c, next) => {
       .where(eq(apiKeys.keyHash, keyHash))
       .limit(1);
 
+    const authDurationMs = Math.round(
+      performance.now() - authStartedAt
+    );
+
+    console.log(
+      `[AUTH-PERFORMANCE] database_lookup=${authDurationMs}ms`
+    );
+
     if (
       !record ||
       record.status !== "active" ||
       !record.userActive ||
-      (record.expiresAt !== null && record.expiresAt.getTime() <= Date.now())
+      (record.expiresAt !== null &&
+        record.expiresAt.getTime() <= Date.now())
     ) {
       return c.json({
         success: false,
@@ -59,8 +71,6 @@ export const apiKeyAuth: MiddlewareHandler = async (c, next) => {
         }
       }, 401);
     }
-
-    
 
     c.set("apiKey", {
       id: record.id,
