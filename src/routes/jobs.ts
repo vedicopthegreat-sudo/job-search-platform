@@ -40,6 +40,8 @@ const searchSchema = z.object({
 });
 
 jobRoutes.get("/", async (c) => {
+  const routeStartedAt = performance.now();
+
   // Read and validate query parameters.
   const parsed = searchSchema.safeParse({
     q: c.req.query("q"),
@@ -150,7 +152,6 @@ jobRoutes.get("/", async (c) => {
   }
 
   // Minimum salary filter.
-  // Jobs without salary information are excluded from salary filtering.
   if (filters.minSalary !== undefined) {
     addCondition(
       "COALESCE(j.salary_max, j.salary_min) >= ?",
@@ -177,7 +178,6 @@ jobRoutes.get("/", async (c) => {
   const whereClause = conditions.join(" AND ");
 
   // Sorting is selected from a fixed whitelist.
-  // User input is never inserted directly into SQL.
   const sortOptions: Record<string, string> = {
     newest: `
       j.published_at DESC NULLS LAST,
@@ -205,7 +205,9 @@ jobRoutes.get("/", async (c) => {
   const offset = (filters.page - 1) * filters.limit;
 
   try {
-    // Count all matching jobs for pagination.
+    // Measure the count query.
+    const countStartedAt = performance.now();
+
     const countResult = await pool.query(
       `
         SELECT COUNT(*)::int AS total
@@ -215,14 +217,25 @@ jobRoutes.get("/", async (c) => {
       values
     );
 
+    const countDurationMs = Math.round(
+      performance.now() - countStartedAt
+    );
+
+    console.log(
+      `[JOBS-PERFORMANCE] count_query=${countDurationMs}ms`
+    );
+
     const total = countResult.rows[0].total;
 
-    // Fetch matching jobs and their source information.
+    // Prepare pagination parameters.
     const dataValues = [
       ...values,
       filters.limit,
       offset,
     ];
+
+    // Measure the jobs fetch query.
+    const fetchStartedAt = performance.now();
 
     const jobsResult = await pool.query(
       `
@@ -258,6 +271,23 @@ jobRoutes.get("/", async (c) => {
         OFFSET $${dataValues.length}
       `,
       dataValues
+    );
+
+    const fetchDurationMs = Math.round(
+      performance.now() - fetchStartedAt
+    );
+
+    console.log(
+      `[JOBS-PERFORMANCE] fetch_query=${fetchDurationMs}ms`
+    );
+
+    // Measure total route processing time.
+    const totalRouteMs = Math.round(
+      performance.now() - routeStartedAt
+    );
+
+    console.log(
+      `[JOBS-PERFORMANCE] total_route=${totalRouteMs}ms`
     );
 
     const totalPages = Math.ceil(total / filters.limit);
