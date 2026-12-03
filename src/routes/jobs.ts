@@ -13,27 +13,16 @@ export const jobRoutes = new Hono();
  */
 const searchSchema = z.object({
   q: z.string().trim().min(1).max(200).optional(),
-
   company: z.string().trim().min(1).max(150).optional(),
-
   location: z.string().trim().min(1).max(150).optional(),
-
   remote: z.enum(["true", "false"]).optional(),
-
   employmentType: z.string().trim().min(1).max(50).optional(),
-
   experienceLevel: z.string().trim().min(1).max(50).optional(),
-
   minSalary: z.coerce.number().finite().min(0).optional(),
-
   maxSalary: z.coerce.number().finite().min(0).optional(),
-
   publishedAfter: z.string().date().optional(),
-
   page: z.coerce.number().int().min(1).default(1),
-
   limit: z.coerce.number().int().min(1).max(100).default(20),
-
   sortBy: z
     .enum(["newest", "oldest", "salary_high", "salary_low"])
     .default("newest"),
@@ -137,18 +126,12 @@ jobRoutes.get("/", async (c) => {
 
   // Employment type filter.
   if (filters.employmentType) {
-    addCondition(
-      "j.employment_type ILIKE ?",
-      filters.employmentType
-    );
+    addCondition("j.employment_type ILIKE ?", filters.employmentType);
   }
 
   // Experience level filter.
   if (filters.experienceLevel) {
-    addCondition(
-      "j.experience_level ILIKE ?",
-      filters.experienceLevel
-    );
+    addCondition("j.experience_level ILIKE ?", filters.experienceLevel);
   }
 
   // Minimum salary filter.
@@ -169,10 +152,7 @@ jobRoutes.get("/", async (c) => {
 
   // Published date filter.
   if (filters.publishedAfter) {
-    addCondition(
-      "j.published_at >= ?::date",
-      filters.publishedAfter
-    );
+    addCondition("j.published_at >= ?::date", filters.publishedAfter);
   }
 
   const whereClause = conditions.join(" AND ");
@@ -183,17 +163,14 @@ jobRoutes.get("/", async (c) => {
       j.published_at DESC NULLS LAST,
       j.created_at DESC
     `,
-
     oldest: `
       j.published_at ASC NULLS LAST,
       j.created_at ASC
     `,
-
     salary_high: `
       COALESCE(j.salary_max, j.salary_min) DESC NULLS LAST,
       j.published_at DESC NULLS LAST
     `,
-
     salary_low: `
       COALESCE(j.salary_min, j.salary_max) ASC NULLS LAST,
       j.published_at DESC NULLS LAST
@@ -204,41 +181,38 @@ jobRoutes.get("/", async (c) => {
 
   const offset = (filters.page - 1) * filters.limit;
 
+  // Add pagination parameters after the filter parameters.
+  const dataValues = [
+    ...values,
+    filters.limit,
+    offset,
+  ];
+
   try {
-    // Measure the count query.
-    const countStartedAt = performance.now();
-
-    const countResult = await pool.query(
-      `
-        SELECT COUNT(*)::int AS total
-        FROM jobs j
-        WHERE ${whereClause}
-      `,
-      values
-    );
-
-    const countDurationMs = Math.round(
-      performance.now() - countStartedAt
-    );
-
-    console.log(
-      `[JOBS-PERFORMANCE] count_query=${countDurationMs}ms`
-    );
-
-    const total = countResult.rows[0].total;
-
-    // Prepare pagination parameters.
-    const dataValues = [
-      ...values,
-      filters.limit,
-      offset,
-    ];
-
-    // Measure the jobs fetch query.
-    const fetchStartedAt = performance.now();
+    // Measure the combined count and jobs query.
+    const queryStartedAt = performance.now();
 
     const jobsResult = await pool.query(
       `
+        WITH filtered_jobs AS (
+          SELECT j.*
+          FROM jobs j
+          WHERE ${whereClause}
+        ),
+
+        total_count AS (
+          SELECT COUNT(*)::int AS total
+          FROM filtered_jobs
+        ),
+
+        paginated_jobs AS (
+          SELECT *
+          FROM filtered_jobs j
+          ORDER BY ${orderBy}
+          LIMIT $${dataValues.length - 1}
+          OFFSET $${dataValues.length}
+        )
+
         SELECT
           j.id,
           j.title,
@@ -256,30 +230,40 @@ jobRoutes.get("/", async (c) => {
           j.apply_url,
           j.source_url,
           j.source_id,
-          s.name AS source_name
+          s.name AS source_name,
+          total_count.total AS total_count
 
-        FROM jobs j
+        FROM total_count
+
+        LEFT JOIN paginated_jobs j
+          ON TRUE
 
         LEFT JOIN sources s
           ON s.id = j.source_id
 
-        WHERE ${whereClause}
-
         ORDER BY ${orderBy}
-
-        LIMIT $${dataValues.length - 1}
-        OFFSET $${dataValues.length}
       `,
       dataValues
     );
 
-    const fetchDurationMs = Math.round(
-      performance.now() - fetchStartedAt
+    const queryDurationMs = Math.round(
+      performance.now() - queryStartedAt
     );
 
     console.log(
-      `[JOBS-PERFORMANCE] fetch_query=${fetchDurationMs}ms`
+      `[JOBS-PERFORMANCE] combined_query=${queryDurationMs}ms`
     );
+
+    // The LEFT JOIN returns one row with a null job ID when
+    // the requested page has no jobs. Keep the total count.
+    const total = Number(
+      jobsResult.rows[0]?.total_count ?? 0
+    );
+
+    // Remove the internal count field from each job.
+    const jobs = jobsResult.rows
+      .filter((row) => row.id !== null)
+      .map(({ total_count, ...job }) => job);
 
     // Measure total route processing time.
     const totalRouteMs = Math.round(
@@ -295,14 +279,14 @@ jobRoutes.get("/", async (c) => {
     return c.json({
       success: true,
 
-      data: jobsResult.rows,
+      data: jobs,
 
       pagination: {
         page: filters.page,
         limit: filters.limit,
         total,
         totalPages,
-        hasNextPage: offset + jobsResult.rows.length < total,
+        hasNextPage: offset + jobs.length < total,
       },
 
       appliedFilters: {
