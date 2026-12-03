@@ -60,10 +60,7 @@ export const apiKeyAuth: MiddlewareHandler = async (c, next) => {
       }, 401);
     }
 
-    await db
-      .update(apiKeys)
-      .set({ lastUsedAt: new Date() })
-      .where(eq(apiKeys.id, record.id));
+    
 
     c.set("apiKey", {
       id: record.id,
