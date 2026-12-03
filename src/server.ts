@@ -17,6 +17,21 @@ import { crawlerRoutes } from "./routes/crawler.js";
 
 const app = new Hono();
 
+app.use("*", async (c, next) => {
+  const startedAt = performance.now();
+
+  await next();
+
+  const totalMs = Math.round(performance.now() - startedAt);
+
+  console.log(
+    `[PERFORMANCE] ${c.req.method} ${c.req.path} ` +
+    `status=${c.res.status} total=${totalMs}ms`
+  );
+
+  c.header("Server-Timing", `total;dur=${totalMs}`);
+});
+
 app.use("*", logger());
 
 app.use(
