@@ -22,7 +22,8 @@ export const rateLimitMiddleware: MiddlewareHandler = async (c, next) => {
   }
 
   try {
-    // Each API key gets its own one-minute counter.
+    const redisStartedAt = performance.now();
+
     const currentMinute = Math.floor(Date.now() / 60_000);
     const redisKey = `jobflow:rate-limit:${apiKey.id}:${currentMinute}`;
 
@@ -33,13 +34,27 @@ export const rateLimitMiddleware: MiddlewareHandler = async (c, next) => {
       "70"
     ) as [number, number];
 
+    const redisDurationMs = Math.round(
+      performance.now() - redisStartedAt
+    );
+
+    console.log(
+      `[REDIS-PERFORMANCE] rate_limit=${redisDurationMs}ms`
+    );
+
     const requestCount = Number(result[0]);
     const ttl = Math.max(Number(result[1]), 0);
     const limit = apiKey.rateLimitPerMinute;
 
     c.header("X-RateLimit-Limit", String(limit));
-    c.header("X-RateLimit-Remaining", String(Math.max(limit - requestCount, 0)));
-    c.header("X-RateLimit-Reset", String(Math.floor(Date.now() / 1000) + ttl));
+    c.header(
+      "X-RateLimit-Remaining",
+      String(Math.max(limit - requestCount, 0))
+    );
+    c.header(
+      "X-RateLimit-Reset",
+      String(Math.floor(Date.now() / 1000) + ttl)
+    );
 
     if (requestCount > limit) {
       c.header("Retry-After", String(ttl));
@@ -62,7 +77,6 @@ export const rateLimitMiddleware: MiddlewareHandler = async (c, next) => {
   } catch (error) {
     console.error("Rate limiter error:", error);
 
-    // Fail closed: do not allow unmetered API traffic if Redis is unavailable.
     return c.json(
       {
         success: false,
