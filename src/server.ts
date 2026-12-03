@@ -29,10 +29,15 @@ app.use("*", async (c, next) => {
     `status=${c.res.status} total=${totalMs}ms`
   );
 
-  c.header("Server-Timing", `total;dur=${totalMs}`);
-});
+  const headers = new Headers(c.res.headers);
+  headers.set("Server-Timing", `total;dur=${totalMs}`);
 
-app.use("*", logger());
+  c.res = new Response(c.res.body, {
+    status: c.res.status,
+    statusText: c.res.statusText,
+    headers,
+  });
+});
 
 app.use(
   "*",
