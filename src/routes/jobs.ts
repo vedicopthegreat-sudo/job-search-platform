@@ -5,12 +5,6 @@ import { pool } from "../db/index.js";
 
 export const jobRoutes = new Hono();
 
-/**
- * Job search query parameters.
- *
- * Example:
- * /developer/jobs?q=React&location=India&remote=true&page=1&limit=20
- */
 const searchSchema = z.object({
   q: z.string().trim().min(1).max(200).optional(),
   company: z.string().trim().min(1).max(150).optional(),
@@ -31,7 +25,6 @@ const searchSchema = z.object({
 jobRoutes.get("/", async (c) => {
   const routeStartedAt = performance.now();
 
-  // Read and validate query parameters.
   const parsed = searchSchema.safeParse({
     q: c.req.query("q"),
     company: c.req.query("company"),
@@ -63,7 +56,6 @@ jobRoutes.get("/", async (c) => {
 
   const filters = parsed.data;
 
-  // Validate salary range.
   if (
     filters.minSalary !== undefined &&
     filters.maxSalary !== undefined &&
@@ -81,7 +73,6 @@ jobRoutes.get("/", async (c) => {
     );
   }
 
-  // Only active jobs that have not expired are returned.
   const conditions: string[] = [
     "j.is_active = TRUE",
     "(j.expires_at IS NULL OR j.expires_at > NOW())",
@@ -89,13 +80,11 @@ jobRoutes.get("/", async (c) => {
 
   const values: unknown[] = [];
 
-  // Safely add parameterized SQL conditions.
   function addCondition(sql: string, value: unknown) {
     values.push(value);
     conditions.push(sql.replace("?", `$${values.length}`));
   }
 
-  // Keyword search across title, company and description.
   if (filters.q) {
     values.push(`%${filters.q}%`);
     const index = values.length;
@@ -109,32 +98,26 @@ jobRoutes.get("/", async (c) => {
     `);
   }
 
-  // Company filter.
   if (filters.company) {
     addCondition("j.company ILIKE ?", `%${filters.company}%`);
   }
 
-  // Location filter.
   if (filters.location) {
     addCondition("j.location ILIKE ?", `%${filters.location}%`);
   }
 
-  // Remote or onsite filter.
   if (filters.remote !== undefined) {
     addCondition("j.is_remote = ?", filters.remote === "true");
   }
 
-  // Employment type filter.
   if (filters.employmentType) {
     addCondition("j.employment_type ILIKE ?", filters.employmentType);
   }
 
-  // Experience level filter.
   if (filters.experienceLevel) {
     addCondition("j.experience_level ILIKE ?", filters.experienceLevel);
   }
 
-  // Minimum salary filter.
   if (filters.minSalary !== undefined) {
     addCondition(
       "COALESCE(j.salary_max, j.salary_min) >= ?",
@@ -142,7 +125,6 @@ jobRoutes.get("/", async (c) => {
     );
   }
 
-  // Maximum salary filter.
   if (filters.maxSalary !== undefined) {
     addCondition(
       "COALESCE(j.salary_min, j.salary_max) <= ?",
@@ -150,14 +132,12 @@ jobRoutes.get("/", async (c) => {
     );
   }
 
-  // Published date filter.
   if (filters.publishedAfter) {
     addCondition("j.published_at >= ?::date", filters.publishedAfter);
   }
 
   const whereClause = conditions.join(" AND ");
 
-  // Sorting is selected from a fixed whitelist.
   const sortOptions: Record<string, string> = {
     newest: `
       j.published_at DESC NULLS LAST,
@@ -178,125 +158,119 @@ jobRoutes.get("/", async (c) => {
   };
 
   const orderBy = sortOptions[filters.sortBy];
-
   const offset = (filters.page - 1) * filters.limit;
 
-  // Add pagination parameters after the filter parameters.
   const dataValues = [
     ...values,
     filters.limit,
     offset,
   ];
 
-    try {
+  try {
     // Measure connection acquisition and SQL execution separately.
-    const jobsResult = await (async () => {
-      const acquireStartedAt = performance.now();
+    console.log(
+      `[DB-POOL] before_acquire total=${pool.totalCount} idle=${pool.idleCount} waiting=${pool.waitingCount}`
+    );
 
-      // Wait for a PostgreSQL connection from the pool.
-      const client = await pool.connect();
+    const acquireStartedAt = performance.now();
 
-      const acquireDurationMs = Math.round(
-        performance.now() - acquireStartedAt
-      );
+    const client = await pool.connect();
 
-      console.log(
-        `[DB-PERFORMANCE] connection_acquire=${acquireDurationMs}ms`
-      );
+    const acquireDurationMs = Math.round(
+      performance.now() - acquireStartedAt
+    );
 
-      console.log(
-        `[DB-POOL] total=${pool.totalCount} idle=${pool.idleCount} waiting=${pool.waitingCount}`
-      );
+    console.log(
+      `[DB-PERFORMANCE] connection_acquire=${acquireDurationMs}ms`
+    );
 
-      try {
-        // Measure only SQL execution time.
-        const queryStartedAt = performance.now();
+    console.log(
+      `[DB-POOL] after_acquire total=${pool.totalCount} idle=${pool.idleCount} waiting=${pool.waitingCount}`
+    );
 
-        const result = await client.query(
-          `
-            WITH filtered_jobs AS (
-              SELECT j.*
-              FROM jobs j
-              WHERE ${whereClause}
-            ),
+    let jobsResult;
 
-            total_count AS (
-              SELECT COUNT(*)::int AS total
-              FROM filtered_jobs
-            ),
+    try {
+      const queryStartedAt = performance.now();
 
-            paginated_jobs AS (
-              SELECT *
-              FROM filtered_jobs j
-              ORDER BY ${orderBy}
-              LIMIT $${dataValues.length - 1}
-              OFFSET $${dataValues.length}
-            )
+      jobsResult = await client.query(
+        `
+          WITH filtered_jobs AS (
+            SELECT j.*
+            FROM jobs j
+            WHERE ${whereClause}
+          ),
 
-            SELECT
-              j.id,
-              j.title,
-              j.company,
-              j.location,
-              j.description,
-              j.employment_type,
-              j.experience_level,
-              j.is_remote,
-              j.salary_min,
-              j.salary_max,
-              j.salary_currency,
-              j.published_at,
-              j.expires_at,
-              j.apply_url,
-              j.source_url,
-              j.source_id,
-              s.name AS source_name,
-              total_count.total AS total_count
+          total_count AS (
+            SELECT COUNT(*)::int AS total
+            FROM filtered_jobs
+          ),
 
-            FROM total_count
-
-            LEFT JOIN paginated_jobs j
-              ON TRUE
-
-            LEFT JOIN sources s
-              ON s.id = j.source_id
-
+          paginated_jobs AS (
+            SELECT *
+            FROM filtered_jobs j
             ORDER BY ${orderBy}
-          `,
-          dataValues
-        );
+            LIMIT $${dataValues.length - 1}
+            OFFSET $${dataValues.length}
+          )
 
-        const queryDurationMs = Math.round(
-          performance.now() - queryStartedAt
-        );
+          SELECT
+            j.id,
+            j.title,
+            j.company,
+            j.location,
+            j.description,
+            j.employment_type,
+            j.experience_level,
+            j.is_remote,
+            j.salary_min,
+            j.salary_max,
+            j.salary_currency,
+            j.published_at,
+            j.expires_at,
+            j.apply_url,
+            j.source_url,
+            j.source_id,
+            s.name AS source_name,
+            total_count.total AS total_count
 
-        console.log(
-          `[DB-PERFORMANCE] sql_execution=${queryDurationMs}ms`
-        );
+          FROM total_count
 
-        console.log(
-          `[DB-PERFORMANCE] total_database=${acquireDurationMs + queryDurationMs}ms`
-        );
+          LEFT JOIN paginated_jobs j
+            ON TRUE
 
-        return result;
-      } finally {
-        // Always return the connection to the pool.
-        client.release();
-      }
-    })();
+          LEFT JOIN sources s
+            ON s.id = j.source_id
 
-    // The LEFT JOIN returns one row with a null job ID when
-    // the requested page has no jobs. Keep the total count.
+          ORDER BY ${orderBy}
+        `,
+        dataValues
+      );
+
+      const queryDurationMs = Math.round(
+        performance.now() - queryStartedAt
+      );
+
+      console.log(
+        `[DB-PERFORMANCE] sql_execution=${queryDurationMs}ms`
+      );
+
+      console.log(
+        `[DB-PERFORMANCE] total_database=${acquireDurationMs + queryDurationMs}ms`
+      );
+    } finally {
+      // Always return the connection to the pool.
+      client.release();
+    }
+
     const total = Number(
       jobsResult.rows[0]?.total_count ?? 0
     );
 
-    // Remove the internal count field from each job.
     const jobs = jobsResult.rows
       .filter((row) => row.id !== null)
       .map(({ total_count, ...job }) => job);
 
-    // Measure total route processing time.
     const totalRouteMs = Math.round(
       performance.now() - routeStartedAt
     );
