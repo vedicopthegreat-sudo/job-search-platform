@@ -188,71 +188,102 @@ jobRoutes.get("/", async (c) => {
     offset,
   ];
 
-  try {
-    // Measure the combined count and jobs query.
-    const queryStartedAt = performance.now();
+    try {
+    // Measure connection acquisition and SQL execution separately.
+    const jobsResult = await (async () => {
+      const acquireStartedAt = performance.now();
 
-    const jobsResult = await pool.query(
-      `
-        WITH filtered_jobs AS (
-          SELECT j.*
-          FROM jobs j
-          WHERE ${whereClause}
-        ),
+      // Wait for a PostgreSQL connection from the pool.
+      const client = await pool.connect();
 
-        total_count AS (
-          SELECT COUNT(*)::int AS total
-          FROM filtered_jobs
-        ),
+      const acquireDurationMs = Math.round(
+        performance.now() - acquireStartedAt
+      );
 
-        paginated_jobs AS (
-          SELECT *
-          FROM filtered_jobs j
-          ORDER BY ${orderBy}
-          LIMIT $${dataValues.length - 1}
-          OFFSET $${dataValues.length}
-        )
+      console.log(
+        `[DB-PERFORMANCE] connection_acquire=${acquireDurationMs}ms`
+      );
 
-        SELECT
-          j.id,
-          j.title,
-          j.company,
-          j.location,
-          j.description,
-          j.employment_type,
-          j.experience_level,
-          j.is_remote,
-          j.salary_min,
-          j.salary_max,
-          j.salary_currency,
-          j.published_at,
-          j.expires_at,
-          j.apply_url,
-          j.source_url,
-          j.source_id,
-          s.name AS source_name,
-          total_count.total AS total_count
+      console.log(
+        `[DB-POOL] total=${pool.totalCount} idle=${pool.idleCount} waiting=${pool.waitingCount}`
+      );
 
-        FROM total_count
+      try {
+        // Measure only SQL execution time.
+        const queryStartedAt = performance.now();
 
-        LEFT JOIN paginated_jobs j
-          ON TRUE
+        const result = await client.query(
+          `
+            WITH filtered_jobs AS (
+              SELECT j.*
+              FROM jobs j
+              WHERE ${whereClause}
+            ),
 
-        LEFT JOIN sources s
-          ON s.id = j.source_id
+            total_count AS (
+              SELECT COUNT(*)::int AS total
+              FROM filtered_jobs
+            ),
 
-        ORDER BY ${orderBy}
-      `,
-      dataValues
-    );
+            paginated_jobs AS (
+              SELECT *
+              FROM filtered_jobs j
+              ORDER BY ${orderBy}
+              LIMIT $${dataValues.length - 1}
+              OFFSET $${dataValues.length}
+            )
 
-    const queryDurationMs = Math.round(
-      performance.now() - queryStartedAt
-    );
+            SELECT
+              j.id,
+              j.title,
+              j.company,
+              j.location,
+              j.description,
+              j.employment_type,
+              j.experience_level,
+              j.is_remote,
+              j.salary_min,
+              j.salary_max,
+              j.salary_currency,
+              j.published_at,
+              j.expires_at,
+              j.apply_url,
+              j.source_url,
+              j.source_id,
+              s.name AS source_name,
+              total_count.total AS total_count
 
-    console.log(
-      `[JOBS-PERFORMANCE] combined_query=${queryDurationMs}ms`
-    );
+            FROM total_count
+
+            LEFT JOIN paginated_jobs j
+              ON TRUE
+
+            LEFT JOIN sources s
+              ON s.id = j.source_id
+
+            ORDER BY ${orderBy}
+          `,
+          dataValues
+        );
+
+        const queryDurationMs = Math.round(
+          performance.now() - queryStartedAt
+        );
+
+        console.log(
+          `[DB-PERFORMANCE] sql_execution=${queryDurationMs}ms`
+        );
+
+        console.log(
+          `[DB-PERFORMANCE] total_database=${acquireDurationMs + queryDurationMs}ms`
+        );
+
+        return result;
+      } finally {
+        // Always return the connection to the pool.
+        client.release();
+      }
+    })();
 
     // The LEFT JOIN returns one row with a null job ID when
     // the requested page has no jobs. Keep the total count.
