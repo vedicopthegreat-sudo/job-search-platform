@@ -13,7 +13,7 @@ The project combines a TypeScript backend, PostgreSQL database, Redis-based cach
 
 | Component | URL |
 |---|---|
-| Frontend | https://job-search-platform-one.vercel.app/ |
+| Frontend | https://job-search-platform-4j5j5b5eo-vedicopthegreat-sudos-projects.vercel.app/ |
 | Backend | https://job-search-platform-1.onrender.com |
 | Backend Health Check | https://job-search-platform-1.onrender.com/health |
 | GitHub Repository | https://github.com/vedicopthegreat-sudo/job-search-platform |
