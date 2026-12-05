@@ -64,7 +64,7 @@ export function Dashboard() {
 
       // Health and API-key management use the backend/JWT independently.
       const [healthResult, keysResult] = await Promise.allSettled([
-        fetch("http://localhost:3000/health").then((r) => {
+        fetch("https://job-search-platform-1.onrender.com/health").then((r) => {
           if (!r.ok) throw new Error("Backend health check failed");
           return r.json();
         }),
